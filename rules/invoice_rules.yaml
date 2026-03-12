@@ -1,0 +1,61 @@
+rules:
+  - ruleId: invoice_number_regex
+    targetField: invoiceNumber
+    documentType: invoice
+    priority: 100
+    enabled: true
+    preconditions:
+      textContains: "Invoice"
+    extraction:
+      method: Regex
+      pattern: "Invoice\\s*#?:?\\s*(\\d+)"
+      groupIndex: 1
+    validators:
+      regex: "^\\d{5,12}$"
+    scoreContribution: 20
+
+  - ruleId: invoice_date_regex
+    targetField: statementDate
+    documentType: invoice
+    priority: 90
+    enabled: true
+    preconditions:
+      textContains: "Invoice"
+    extraction:
+      method: Regex
+      pattern: "(?:Invoice\\s*Date|Date)\\s*:?\\s*([\\d]{1,2}[/\\-][\\d]{1,2}[/\\-][\\d]{2,4})"
+      groupIndex: 1
+    scoreContribution: 15
+
+  - ruleId: invoice_total_regex
+    targetField: totalAmount
+    documentType: invoice
+    priority: 80
+    enabled: true
+    extraction:
+      method: Regex
+      pattern: "(?:Total|Amount\\s*Due)\\s*:?\\s*\\$?([\\d,]+\\.\\d{2})"
+      groupIndex: 1
+    scoreContribution: 15
+
+  - ruleId: invoice_vendor_label_value
+    targetField: customerName
+    documentType: invoice
+    priority: 70
+    enabled: true
+    extraction:
+      method: LabelValue
+      labelText: "Bill To"
+    scoreContribution: 10
+
+  - ruleId: invoice_number_from_filename
+    targetField: invoiceNumber
+    priority: 50
+    enabled: true
+    extraction:
+      method: Filename
+      pattern: "INV[-_]?(\\d+)"
+      groupIndex: 1
+    validators:
+      regex: "^\\d{4,12}$"
+    scoreContribution: 5

@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WTE Document Parser</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:#0f1117; --surface:#1a1d27; --surface2:#20243a; --border:#2a2d3e;
+      --accent:#6366f1; --accent2:#818cf8;
+      --success:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+      --text:#e2e8f0; --muted:#64748b; --radius:10px;
+    }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif;
+           min-height:100vh; display:flex; flex-direction:column; }
+
+    header { padding:16px 28px; border-bottom:1px solid var(--border);
+             display:flex; align-items:center; gap:12px; }
+    header svg { color:var(--accent); flex-shrink:0; }
+    header h1 { font-size:1.15rem; font-weight:600; letter-spacing:-.02em; }
+    #header-limits { margin-left:auto; display:flex; gap:10px; flex-wrap:wrap; }
+    .lbadge { font-size:.72rem; padding:3px 9px; border-radius:99px;
+              background:rgba(99,102,241,.1); border:1px solid rgba(99,102,241,.2); color:var(--accent2); }
+
+    main { flex:1; display:grid; grid-template-columns:380px 1fr; gap:22px;
+           padding:24px 28px; max-width:1500px; width:100%; margin:0 auto; }
+
+    /* ── Sidebar tabs ── */
+    .sidebar { display:flex; flex-direction:column; gap:14px; }
+    .tab-bar { display:flex; border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
+    .tab-btn { flex:1; padding:9px; background:none; border:none; color:var(--muted);
+               font-size:.82rem; font-weight:600; cursor:pointer; transition:background .15s,color .15s; }
+    .tab-btn.active { background:var(--accent); color:#fff; }
+
+    /* ── Panel shared ── */
+    .panel { background:var(--surface); border:1px solid var(--border);
+             border-radius:var(--radius); padding:20px; display:none; }
+    .panel.active { display:block; }
+    .panel h2 { font-size:.76rem; font-weight:700; text-transform:uppercase;
+                letter-spacing:.07em; color:var(--muted); margin-bottom:14px; }
+
+    /* ── Upload panel ── */
+    #drop-zone { border:2px dashed var(--border); border-radius:var(--radius);
+                 padding:28px 16px; text-align:center; cursor:pointer;
+                 transition:border-color .2s,background .2s; }
+    #drop-zone:hover, #drop-zone.drag-over { border-color:var(--accent); background:rgba(99,102,241,.05); }
+    #drop-zone svg { color:var(--accent); margin-bottom:8px; }
+    #drop-zone .hint { color:var(--muted); font-size:.78rem; margin-top:5px; }
+    #drop-zone strong { color:var(--accent2); }
+    #file-input { display:none; }
+    #file-list { margin-top:12px; display:flex; flex-direction:column; gap:5px; max-height:260px; overflow-y:auto; }
+
+    /* ── Path panel ── */
+    .field-row { display:flex; flex-direction:column; gap:5px; margin-bottom:12px; }
+    .field-row label { font-size:.77rem; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+    .text-input { background:var(--surface2); border:1px solid var(--border); border-radius:7px;
+                  color:var(--text); padding:9px 12px; font-size:.88rem; width:100%;
+                  transition:border-color .2s; }
+    .text-input:focus { outline:none; border-color:var(--accent); }
+    .checkbox-row { display:flex; align-items:center; gap:8px; font-size:.85rem; color:var(--muted); margin-bottom:12px; }
+    .checkbox-row input { accent-color:var(--accent); width:15px; height:15px; }
+
+    /* ── File chips ── */
+    .file-chip { display:flex; align-items:center; gap:7px; background:rgba(99,102,241,.06);
+                 border:1px solid rgba(99,102,241,.16); border-radius:6px; padding:6px 9px; font-size:.8rem; }
+    .fc-icon { flex-shrink:0; color:var(--accent2); }
+    .fc-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .fc-size { color:var(--muted); font-size:.74rem; white-space:nowrap; }
+    .fc-status { font-size:.7rem; padding:2px 7px; border-radius:99px; white-space:nowrap; }
+    .st-queued   {background:rgba(100,116,139,.15);color:#94a3b8;}
+    .st-uploading{background:rgba(99,102,241,.15); color:#818cf8;}
+    .st-done     {background:rgba(34,197,94,.15);  color:#4ade80;}
+    .st-error    {background:rgba(239,68,68,.15);  color:#f87171;}
+    .st-zip      {background:rgba(245,158,11,.15); color:#fbbf24;}
+    .fc-remove { cursor:pointer; color:var(--muted); background:none; border:none;
+                 font-size:.95rem; padding:0 2px; }
+    .fc-remove:hover { color:var(--danger); }
+
+    /* ── Buttons ── */
+    .btn-primary { width:100%; padding:10px; background:var(--accent); color:#fff;
+                   font-size:.9rem; font-weight:600; border:none; border-radius:var(--radius);
+                   cursor:pointer; transition:background .2s,opacity .2s; margin-top:14px; }
+    .btn-primary:hover:not(:disabled) { background:var(--accent2); }
+    .btn-primary:disabled { opacity:.4; cursor:default; }
+    .btn-secondary { padding:7px 14px; background:none; border:1px solid var(--border);
+                     color:var(--muted); border-radius:7px; cursor:pointer; font-size:.8rem;
+                     transition:color .2s,border-color .2s; }
+    .btn-secondary:hover { color:var(--text); border-color:var(--accent); }
+
+    /* ── Progress ── */
+    .progress-wrap { margin-top:12px; display:none; }
+    .progress-track { height:5px; background:var(--border); border-radius:99px; overflow:hidden; }
+    .progress-fill { height:100%; background:var(--accent); border-radius:99px;
+                     width:0; transition:width .2s; }
+    .progress-lbl { font-size:.74rem; color:var(--muted); margin-top:4px; }
+
+    /* ── Scan stats ── */
+    .scan-stats { display:flex; gap:10px; margin-top:10px; display:none; }
+    .stat-pill { flex:1; text-align:center; background:var(--surface2); border:1px solid var(--border);
+                 border-radius:7px; padding:8px; }
+    .stat-pill .n { font-size:1.25rem; font-weight:700; }
+    .stat-pill .l { font-size:.68rem; color:var(--muted); text-transform:uppercase; }
+
+    /* ── Results panel ── */
+    #results-panel { display:flex; flex-direction:column; gap:16px; }
+    #empty-state { display:flex; flex-direction:column; align-items:center; justify-content:center;
+                   min-height:240px; color:var(--muted); gap:10px; text-align:center; }
+    #empty-state svg { opacity:.2; }
+
+    .result-card { background:var(--surface); border:1px solid var(--border);
+                   border-radius:var(--radius); overflow:hidden; animation:fadeIn .22s ease; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(4px)} to{opacity:1} }
+    .result-header { display:flex; align-items:center; gap:9px; padding:12px 16px;
+                     border-bottom:1px solid transparent; cursor:pointer; user-select:none; }
+    .result-card.open .result-header { border-bottom-color:var(--border); }
+    .filename { font-weight:600; font-size:.88rem; flex:1;
+                overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .doc-badge { font-size:.67rem; font-weight:700; text-transform:uppercase;
+                 letter-spacing:.05em; padding:2px 8px; border-radius:99px; white-space:nowrap; }
+    .type-invoice  {background:rgba(99,102,241,.15);color:#818cf8;}
+    .type-statement{background:rgba(34,197,94,.15); color:#4ade80;}
+    .type-contract {background:rgba(245,158,11,.15);color:#fbbf24;}
+    .type-report   {background:rgba(14,165,233,.15);color:#38bdf8;}
+    .type-cad-model   {background:rgba(244,63,94,.15);color:#fb7185;}
+    .type-cad-drawing {background:rgba(168,85,247,.15);color:#c084fc;}
+    .type-gcode    {background:rgba(20,184,166,.15);color:#2dd4bf;}
+    .type-zip      {background:rgba(245,158,11,.12);color:#fbbf24;}
+    .type-unknown  {background:rgba(100,116,139,.15);color:#94a3b8;}
+    .status-dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; }
+    .dot-success{background:var(--success);}.dot-partial{background:var(--warn);}.dot-failed{background:var(--danger);}
+    .chevron { color:var(--muted); transition:transform .16s; flex-shrink:0; }
+    .result-card.open .chevron { transform:rotate(90deg); }
+    .result-body { padding:16px; display:none; }
+    .result-card.open .result-body { display:block; }
+
+    .meta-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+                 gap:9px; margin-bottom:16px; }
+    .meta-item { background:rgba(255,255,255,.02); border:1px solid var(--border);
+                 border-radius:7px; padding:9px; }
+    .mi-lbl { font-size:.66rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin-bottom:3px; }
+    .mi-val { font-size:.84rem; font-weight:500; word-break:break-all; }
+
+    .section-ttl { font-size:.73rem; font-weight:700; text-transform:uppercase;
+                   letter-spacing:.06em; color:var(--muted); margin:14px 0 7px; }
+    .rules-list { display:flex; flex-wrap:wrap; gap:5px; }
+    .rule-chip { font-size:.7rem; padding:2px 8px; border-radius:99px;
+                 background:rgba(99,102,241,.1); border:1px solid rgba(99,102,241,.2); color:var(--accent2); }
+    .diag-row { display:flex; gap:10px; flex-wrap:wrap; }
+    .diag-stat { background:rgba(255,255,255,.02); border:1px solid var(--border);
+                 border-radius:7px; padding:8px 12px; text-align:center; min-width:80px; }
+    .diag-stat .n { font-size:1.2rem; font-weight:700; }
+    .diag-stat .l { font-size:.66rem; color:var(--muted); text-transform:uppercase; }
+    .warnings-list { display:flex; flex-direction:column; gap:4px; }
+    .warning-item { font-size:.78rem; padding:6px 10px; border-radius:6px;
+                    background:rgba(245,158,11,.07); border:1px solid rgba(245,158,11,.18); color:#fbbf24; }
+
+    /* ZIP sub-entries */
+    .zip-entries { display:flex; flex-direction:column; gap:8px; }
+    .zip-entry { border:1px solid var(--border); border-radius:7px; overflow:hidden; }
+    .zip-eh { display:flex; align-items:center; gap:8px; padding:8px 13px;
+              background:rgba(255,255,255,.02); cursor:pointer; font-size:.83rem; }
+    .zip-eh .zname { flex:1; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .zip-eb { padding:13px; display:none; border-top:1px solid var(--border); }
+    .zip-entry.open .zip-eb { display:block; }
+    .zip-entry.open .chevron { transform:rotate(90deg); }
+
+    .json-toggle { margin-top:12px; background:none; border:1px solid var(--border); color:var(--muted);
+                   border-radius:6px; padding:4px 11px; font-size:.74rem; cursor:pointer;
+                   transition:color .15s,border-color .15s; }
+    .json-toggle:hover { color:var(--text); border-color:var(--accent); }
+    .json-block { margin-top:7px; display:none; background:#0d0f16; border:1px solid var(--border);
+                  border-radius:7px; padding:12px; font-family:'Cascadia Code','Fira Code',monospace;
+                  font-size:.72rem; line-height:1.6; overflow:auto; color:#c9d1d9; max-height:340px; }
+    .json-block.open { display:block; }
+
+    footer { text-align:center; padding:12px; color:var(--muted); font-size:.73rem;
+             border-top:1px solid var(--border); }
+    @media(max-width:860px){ main{grid-template-columns:1fr;} }
+
+    /* Drive picker */
+    .drive-chip { display:inline-flex; align-items:center; gap:5px; padding:4px 10px;
+                  border-radius:99px; border:1px solid var(--border); background:var(--surface2);
+                  font-size:.76rem; cursor:pointer; transition:border-color .15s,background .15s; white-space:nowrap; }
+    .drive-chip:hover { border-color:var(--accent); background:rgba(99,102,241,.08); }
+    .drive-chip.selected { border-color:var(--accent); background:rgba(99,102,241,.15); color:var(--accent2); }
+    .drive-chip .drive-icon { font-size:.85rem; }
+
+    /* Folder browser rows */
+    .browser-row { display:flex; align-items:center; gap:8px; padding:6px 12px;
+                   cursor:pointer; border-bottom:1px solid rgba(255,255,255,.04); transition:background .1s; }
+    .browser-row:last-child { border-bottom:none; }
+    .browser-row:hover { background:rgba(99,102,241,.07); }
+    .browser-row.up { color:var(--muted); font-style:italic; }
+    .browser-row .br-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .browser-row .br-badge { font-size:.68rem; color:var(--muted); white-space:nowrap; }
+    .select-here-btn { display:block; width:100%; padding:7px; background:rgba(99,102,241,.12);
+                       border:1px solid rgba(99,102,241,.25); border-radius:0 0 7px 7px;
+                       color:var(--accent2); font-size:.78rem; font-weight:600; cursor:pointer;
+                       transition:background .15s; }
+    .select-here-btn:hover { background:rgba(99,102,241,.2); }
+  </style>
+</head>
+<body>
+<header>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+    <polyline points="14 2 14 8 20 8"/>
+    <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+  </svg>
+  <h1>WTE Document Parser</h1>
+  <div id="header-limits">
+    <span class="lbadge" id="lbl-files">Max ? files</span>
+    <span class="lbadge" id="lbl-size">Max ? MB</span>
+    <span class="lbadge" id="lbl-parallel">? parallel</span>
+    <span class="lbadge" id="lbl-zip">ZIP ≤ ? entries</span>
+  </div>
+</header>
+
+<main>
+  <!-- ── Sidebar ── -->
+  <aside class="sidebar">
+    <div class="tab-bar">
+      <button class="tab-btn active" data-tab="upload">⬆ Upload</button>
+      <button class="tab-btn" data-tab="path">📄 File Path</button>
+      <button class="tab-btn" data-tab="dir">📁 Directory</button>
+    </div>
+
+    <!-- Upload tab -->
+    <div class="panel active" id="tab-upload">
+      <h2>Upload Documents</h2>
+      <div id="drop-zone">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/>
+          <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/>
+        </svg>
+        <p><strong>Click or drag files here</strong></p>
+        <p class="hint">PDF · DOCX · XLSX · TXT · CSV · HTML · XML · JSON<br>
+           STL · STEP · DXF · GCode · 3MF · OBJ · <strong>ZIP</strong></p>
+      </div>
+      <input type="file" id="file-input" multiple
+             accept=".pdf,.docx,.xlsx,.txt,.csv,.html,.xml,.json,.zip,.stl,.step,.stp,.dxf,.gcode,.gc,.nc,.ngc,.3mf,.obj,.mf,.iges,.igs" />
+      <div id="file-list"></div>
+      <button class="btn-primary" id="parse-btn" disabled>Parse Documents</button>
+      <div class="progress-wrap" id="upload-progress">
+        <div class="progress-track"><div class="progress-fill" id="upload-fill"></div></div>
+        <div class="progress-lbl" id="upload-lbl"></div>
+      </div>
+    </div>
+
+    <!-- File path tab -->
+    <div class="panel" id="tab-path">
+      <h2>Parse by File Path</h2>
+      <div class="field-row">
+        <label>Server File Path</label>
+        <input class="text-input" id="path-input" type="text"
+               placeholder="C:\Documents\invoice.pdf" spellcheck="false" />
+      </div>
+      <button class="btn-primary" id="path-btn">Parse File</button>
+      <div class="progress-wrap" id="path-progress">
+        <div class="progress-track"><div class="progress-fill" id="path-fill"></div></div>
+        <div class="progress-lbl" id="path-lbl"></div>
+      </div>
+    </div>
+
+    <!-- Directory scan tab -->
+    <div class="panel" id="tab-dir">
+      <h2>Scan Directory</h2>
+
+      <!-- Drive picker -->
+      <div class="field-row">
+        <label>Drive / Volume</label>
+        <div id="drive-list" style="display:flex;flex-wrap:wrap;gap:6px;min-height:28px;">
+          <span style="color:var(--muted);font-size:.8rem">Loading drives…</span>
+        </div>
+      </div>
+
+      <!-- Path input + browse -->
+      <div class="field-row">
+        <label>Directory Path</label>
+        <div style="display:flex;gap:6px;">
+          <input class="text-input" id="dir-input" type="text"
+                 placeholder="D:\CAD\Projects" spellcheck="false" style="flex:1" />
+          <button class="btn-secondary" id="browse-btn" title="Browse">📂</button>
+        </div>
+      </div>
+
+      <!-- Folder browser -->
+      <div id="folder-browser" style="display:none;margin-bottom:12px;">
+        <div style="font-size:.73rem;color:var(--muted);margin-bottom:5px;" id="browser-path-lbl"></div>
+        <div id="browser-list"
+             style="background:var(--surface2);border:1px solid var(--border);border-radius:7px;
+                    max-height:180px;overflow-y:auto;font-size:.82rem;"></div>
+        <div style="margin-top:5px;font-size:.75rem;color:var(--muted);" id="browser-count"></div>
+      </div>
+
+      <div class="checkbox-row">
+        <input type="checkbox" id="dir-recursive" />
+        <label for="dir-recursive">Include subdirectories</label>
+      </div>
+      <button class="btn-primary" id="dir-btn">Scan Directory</button>
+      <button class="btn-secondary" id="dir-stop-btn" style="margin-top:8px;width:100%;display:none">⏹ Stop</button>
+      <div class="progress-wrap" id="dir-progress">
+        <div class="progress-track"><div class="progress-fill" id="dir-fill"></div></div>
+        <div class="progress-lbl" id="dir-lbl"></div>
+      </div>
+      <div class="scan-stats" id="scan-stats">
+        <div class="stat-pill"><div class="n" id="stat-total">0</div><div class="l">Total</div></div>
+        <div class="stat-pill"><div class="n" id="stat-done">0</div><div class="l">Done</div></div>
+        <div class="stat-pill"><div class="n" id="stat-ok" style="color:var(--success)">0</div><div class="l">OK</div></div>
+        <div class="stat-pill"><div class="n" id="stat-fail" style="color:var(--danger)">0</div><div class="l">Failed</div></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── Results ── -->
+  <section id="results-panel">
+    <div id="empty-state">
+      <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+      </svg>
+      <p>Results appear here as files are processed.</p>
+    </div>
+  </section>
+</main>
+<footer>WTE Document Parser — deterministic, no AI · STL · STEP · DXF · GCode · 3MF · OBJ · PDF · DOCX · ZIP</footer>
+
+<script>
+// ── Config ────────────────────────────────────────────────
+let config = { maxFilesPerBatch:50, maxFileSizeMb:100, degreeOfParallelism:4, maxZipEntries:100 };
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  config = c;
+  document.getElementById('lbl-files').textContent    = `Max ${c.maxFilesPerBatch} files`;
+  document.getElementById('lbl-size').textContent     = `Max ${c.maxFileSizeMb} MB`;
+  document.getElementById('lbl-parallel').textContent = `${c.degreeOfParallelism} parallel`;
+  document.getElementById('lbl-zip').textContent      = `ZIP ≤ ${c.maxZipEntries} entries`;
+}).catch(()=>{});
+
+// ── Tab switching ──────────────────────────────────────────
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-'+btn.dataset.tab).classList.add('active');
+  });
+});
+
+// ════════════════════════════════════════════════════════
+// UPLOAD TAB
+// ════════════════════════════════════════════════════════
+const dropZone   = document.getElementById('drop-zone');
+const fileInput  = document.getElementById('file-input');
+const fileListEl = document.getElementById('file-list');
+const parseBtn   = document.getElementById('parse-btn');
+const uploadProg = document.getElementById('upload-progress');
+const uploadFill = document.getElementById('upload-fill');
+const uploadLbl  = document.getElementById('upload-lbl');
+
+let stagedFiles = [];
+
+dropZone.addEventListener('click', ()=>fileInput.click());
+dropZone.addEventListener('dragover', e=>{e.preventDefault();dropZone.classList.add('drag-over');});
+dropZone.addEventListener('dragleave', ()=>dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e=>{e.preventDefault();dropZone.classList.remove('drag-over');addFiles([...e.dataTransfer.files]);});
+fileInput.addEventListener('change', ()=>{addFiles([...fileInput.files]);fileInput.value='';});
+
+function addFiles(files) {
+  const maxBytes = config.maxFileSizeMb * 1024 * 1024;
+  files.forEach(f => {
+    if (stagedFiles.length >= config.maxFilesPerBatch) { alert(`Batch limit: ${config.maxFilesPerBatch} files`); return; }
+    if (stagedFiles.find(s=>s.file.name===f.name&&s.file.size===f.size)) return;
+    if (f.size > maxBytes) { alert(`"${f.name}" exceeds ${config.maxFileSizeMb} MB`); return; }
+    stagedFiles.push({file:f, id:uid(), status:'queued'});
+  });
+  renderFileList();
+  parseBtn.disabled = !stagedFiles.length;
+}
+function removeFile(id) { stagedFiles=stagedFiles.filter(s=>s.id!==id); renderFileList(); parseBtn.disabled=!stagedFiles.length; }
+function setStatus(id,status,extra){const s=stagedFiles.find(f=>f.id===id);if(s){Object.assign(s,{status,...extra});renderChip(id);}}
+function renderFileList(){ fileListEl.innerHTML=''; stagedFiles.forEach(s=>fileListEl.appendChild(buildChip(s))); }
+function renderChip(id){ const s=stagedFiles.find(f=>f.id===id);if(!s)return;const el=fileListEl.querySelector(`[data-id="${id}"]`);if(el)fileListEl.replaceChild(buildChip(s),el); }
+function buildChip(s) {
+  const labels={queued:'queued',uploading:'uploading…',done:'done',error:'error',zip:`zip (${s.entryCount??'?'})`};
+  const c=document.createElement('div'); c.className='file-chip'; c.dataset.id=s.id;
+  c.innerHTML=`<span class="fc-icon">${isZip(s.file.name)?zipIco():fileIco()}</span>
+    <span class="fc-name" title="${esc(s.file.name)}">${esc(s.file.name)}</span>
+    <span class="fc-size">${fmtBytes(s.file.size)}</span>
+    <span class="fc-status st-${s.status}">${labels[s.status]??s.status}</span>
+    <button class="fc-remove">×</button>`;
+  c.querySelector('.fc-remove').addEventListener('click',()=>removeFile(s.id));
+  return c;
+}
+
+parseBtn.addEventListener('click', async ()=>{
+  if(!stagedFiles.length) return;
+  parseBtn.disabled=true; uploadProg.style.display='block'; showResults();
+  const total=stagedFiles.length; let done=0;
+  function upd(){ uploadFill.style.width=`${(done/total)*100}%`; uploadLbl.textContent=`${done}/${total} processed`; }
+  upd();
+  const chunkSize=config.degreeOfParallelism||4;
+  for(let i=0;i<stagedFiles.length;i+=chunkSize){
+    const chunk=stagedFiles.slice(i,i+chunkSize);
+    chunk.forEach(s=>setStatus(s.id,'uploading'));
+    const fd=new FormData(); chunk.forEach(s=>fd.append('files',s.file));
+    try{
+      const res=await fetch('/api/parse-batch',{method:'POST',body:fd});
+      const data=await res.json();
+      if(res.ok){
+        (Array.isArray(data)?data:[data]).forEach((r,idx)=>{
+          const s=chunk[idx]; if(!s) return;
+          if(r.error&&!r.metadata){ setStatus(s.id,'error'); renderError(s.file.name,r.error); }
+          else if(r.type==='zip'){ s.entryCount=r.entryCount; setStatus(s.id,'zip'); renderZipResult(r); }
+          else { setStatus(s.id,'done'); renderResult(r,s.file.name); }
+        });
+      } else { chunk.forEach(s=>{setStatus(s.id,'error');renderError(s.file.name,data.error||'Error');}); }
+    } catch(e){ chunk.forEach(s=>{setStatus(s.id,'error');renderError(s.file.name,e.message);}); }
+    done+=chunk.length; upd();
+  }
+  uploadLbl.textContent=`Done — ${total} file${total>1?'s':''} processed.`;
+});
+
+// ════════════════════════════════════════════════════════
+// FILE PATH TAB
+// ════════════════════════════════════════════════════════
+const pathInput = document.getElementById('path-input');
+const pathBtn   = document.getElementById('path-btn');
+const pathProg  = document.getElementById('path-progress');
+const pathFill  = document.getElementById('path-fill');
+const pathLbl   = document.getElementById('path-lbl');
+
+pathBtn.addEventListener('click', async ()=>{
+  const p = pathInput.value.trim(); if(!p) return;
+  pathBtn.disabled=true; pathProg.style.display='block';
+  pathFill.style.width='40%'; pathLbl.textContent='Parsing…'; showResults();
+  try {
+    const res = await fetch('/api/parse-path',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:p})});
+    const data = await res.json();
+    pathFill.style.width='100%';
+    if(res.ok){
+      if(data.type==='zip') renderZipResult(data);
+      else renderResult(data, p.split(/[/\\]/).pop());
+      pathLbl.textContent='Done.';
+    } else { renderError(p, data.error||'Error'); pathLbl.textContent='Failed.'; }
+  } catch(e){ renderError(p,e.message); pathLbl.textContent='Error.'; }
+  pathBtn.disabled=false;
+});
+pathInput.addEventListener('keydown',e=>{ if(e.key==='Enter') pathBtn.click(); });
+
+// ════════════════════════════════════════════════════════
+// DIRECTORY SCAN TAB  (SSE streaming)
+// ════════════════════════════════════════════════════════
+const dirInput    = document.getElementById('dir-input');
+const dirBtn      = document.getElementById('dir-btn');
+const dirStopBtn  = document.getElementById('dir-stop-btn');
+const dirProg     = document.getElementById('dir-progress');
+const dirFill     = document.getElementById('dir-fill');
+const dirLbl      = document.getElementById('dir-lbl');
+const scanStats   = document.getElementById('scan-stats');
+const statTotal   = document.getElementById('stat-total');
+const statDone    = document.getElementById('stat-done');
+const statOk      = document.getElementById('stat-ok');
+const statFail    = document.getElementById('stat-fail');
+
+let scanSource = null;
+
+dirBtn.addEventListener('click', ()=>{
+  const p=dirInput.value.trim(); if(!p) return;
+  const recursive=document.getElementById('dir-recursive').checked;
+  if(scanSource){ scanSource.close(); scanSource=null; }
+
+  dirBtn.disabled=true; dirStopBtn.style.display='block';
+  dirProg.style.display='block'; scanStats.style.display='flex'; showResults();
+  dirFill.style.width='0%'; dirLbl.textContent='Connecting…';
+  statTotal.textContent=statDone.textContent=statOk.textContent=statFail.textContent='0';
+
+  let total=0, done=0, ok=0, fail=0;
+
+  const url=`/api/scan-directory?path=${encodeURIComponent(p)}&recursive=${recursive}`;
+  scanSource = new EventSource(url);
+
+  scanSource.addEventListener('start', e=>{
+    const d=JSON.parse(e.data);
+    total=d.total; statTotal.textContent=total;
+    dirLbl.textContent=`Found ${total} files in ${d.path}`;
+  });
+
+  scanSource.addEventListener('result', e=>{
+    const d=JSON.parse(e.data);
+    done=d.index; ok++;
+    statDone.textContent=done; statOk.textContent=ok;
+    dirFill.style.width=`${total>0?(done/total)*100:50}%`;
+    dirLbl.textContent=`Processing ${done}/${total}…`;
+    if(d.result?.type==='zip') renderZipResult(d.result);
+    else renderResult(d.result, d.file.split(/[/\\]/).pop());
+  });
+
+  scanSource.addEventListener('error', e=>{
+    fail++;
+    statFail.textContent=fail;
+    try { const d=JSON.parse(e.data); renderError(d.file||'?', d.error||'Error'); } catch(_){}
+  });
+
+  scanSource.addEventListener('done', e=>{
+    const d=JSON.parse(e.data);
+    dirFill.style.width='100%';
+    dirLbl.textContent=`Scan complete — ${d.succeeded} succeeded, ${d.failed} failed.`;
+    scanSource.close(); scanSource=null;
+    dirBtn.disabled=false; dirStopBtn.style.display='none';
+  });
+
+  scanSource.onerror = ()=>{
+    if(scanSource?.readyState===EventSource.CLOSED){
+      dirBtn.disabled=false; dirStopBtn.style.display='none';
+      dirLbl.textContent='Stream closed.';
+    }
+  };
+});
+
+dirStopBtn.addEventListener('click', ()=>{
+  if(scanSource){ scanSource.close(); scanSource=null; }
+  dirBtn.disabled=false; dirStopBtn.style.display='none';
+  dirLbl.textContent='Scan stopped by user.';
+});
+
+// ════════════════════════════════════════════════════════
+// RENDER HELPERS
+// ════════════════════════════════════════════════════════
+function showResults(){ document.getElementById('empty-state').style.display='none'; }
+
+function renderResult(data, filename) {
+  const m=data?.metadata||{}; const d=data?.diagnostics||{};
+  const dt=(m.documentType||'unknown').toLowerCase().replace(' ','-');
+  const st=(d.finalStatus||'').toLowerCase();
+  const dot=st==='success'?'dot-success':st==='partialsuccess'?'dot-partial':'dot-failed';
+
+  const card=document.createElement('div'); card.className='result-card';
+  card.innerHTML=`
+    <div class="result-header">
+      <div class="status-dot ${dot}"></div>
+      <span class="filename">${esc(m.sourceFileName||filename)}</span>
+      <span class="doc-badge type-${dt}">${esc(m.documentType||'unknown')}</span>
+      ${chevronSvg()}
+    </div>
+    <div class="result-body">
+      ${metaGrid(m)}
+      <div class="section-ttl">Matched Rules (${d.rulesMatched??0}/${d.rulesEvaluated??0})</div>
+      <div class="rules-list">${(m.matchedRules||[]).map(r=>`<span class="rule-chip">${esc(r)}</span>`).join('')||'<span style="color:var(--muted);font-size:.8rem">none</span>'}</div>
+      <div class="section-ttl">Diagnostics</div>
+      <div class="diag-row">
+        ${dstat(d.rulesEvaluated,'Evaluated')}${dstat(d.rulesMatched,'Matched')}
+        ${dstat(d.rulesRejected,'Rejected')}${dstat(durMs(d.processingDuration),'ms')}
+      </div>
+      ${warnings(m.validationWarnings)}
+      <button class="json-toggle">{ } JSON</button>
+      <pre class="json-block">${esc(JSON.stringify(data,null,2))}</pre>
+    </div>`;
+  wireCard(card);
+  document.getElementById('results-panel').insertBefore(card,document.getElementById('results-panel').firstChild);
+  card.classList.add('open');
+}
+
+function renderZipResult(data) {
+  const entries=data.results||[];
+  const ok=entries.filter(e=>e.result).length;
+  const card=document.createElement('div'); card.className='result-card';
+  card.innerHTML=`
+    <div class="result-header">
+      <div class="status-dot dot-success"></div>
+      <span class="filename">📦 ${esc(data.source)}</span>
+      <span class="doc-badge type-zip">ZIP · ${ok}/${entries.length}</span>
+      ${chevronSvg()}
+    </div>
+    <div class="result-body">
+      <div class="zip-entries">${entries.map(buildZipEntry).join('')}</div>
+      <button class="json-toggle">{ } JSON</button>
+      <pre class="json-block">${esc(JSON.stringify(data,null,2))}</pre>
+    </div>`;
+  wireCard(card);
+  card.querySelectorAll('.zip-eh').forEach(h=>h.addEventListener('click',()=>h.closest('.zip-entry').classList.toggle('open')));
+  document.getElementById('results-panel').insertBefore(card,document.getElementById('results-panel').firstChild);
+  card.classList.add('open');
+}
+
+function buildZipEntry(e){
+  if(e.error) return `<div class="zip-entry">
+    <div class="zip-eh"><div class="status-dot dot-failed"></div><span class="zname">${esc(e.entryPath)}</span><span class="doc-badge type-unknown">error</span></div>
+    <div class="zip-eb"><div class="warning-item">✖ ${esc(e.error)}</div></div></div>`;
+  const m=e.result?.metadata||{}; const d=e.result?.diagnostics||{};
+  const dt=(m.documentType||'unknown').toLowerCase().replace(' ','-');
+  const dot=(d.finalStatus||'').toLowerCase()==='success'?'dot-success':'dot-partial';
+  return `<div class="zip-entry">
+    <div class="zip-eh">
+      <div class="status-dot ${dot}"></div>
+      <span class="zname">${esc(e.entryPath)}</span>
+      <span class="doc-badge type-${dt}">${esc(m.documentType||'unknown')}</span>
+      ${chevronSvg(12)}
+    </div>
+    <div class="zip-eb">${metaGrid(m)}<div class="rules-list" style="margin-top:7px">${(m.matchedRules||[]).map(r=>`<span class="rule-chip">${esc(r)}</span>`).join('')}</div></div>
+  </div>`;
+}
+
+function renderError(filename, msg) {
+  showResults();
+  const card=document.createElement('div'); card.className='result-card';
+  card.innerHTML=`<div class="result-header" style="cursor:default">
+    <div class="status-dot dot-failed"></div><span class="filename">${esc(filename)}</span>
+    <span class="doc-badge type-unknown">error</span></div>
+    <div class="result-body" style="display:block"><div class="warning-item">✖ ${esc(msg)}</div></div>`;
+  document.getElementById('results-panel').insertBefore(card,document.getElementById('results-panel').firstChild);
+}
+
+function metaGrid(m) {
+  const items=[
+    ['File',m.sourceFileName],['Type',m.documentType],['MIME',m.detectedMimeType],
+    ['Size',m.fileSize?fmtBytes(m.fileSize):null],['Pages',m.pageCount],
+    ['Invoice #',m.invoiceNumber],['Account #',m.accountNumber],
+    ['Customer',m.customerName],['Date',m.statementDate],
+    ['Contract ID',m.contractId],['Policy #',m.policyNumber],
+  ].filter(([,v])=>v!=null&&v!=='');
+  if(!items.length) return '';
+  return `<div class="meta-grid">${items.map(([l,v])=>`<div class="meta-item"><div class="mi-lbl">${esc(l)}</div><div class="mi-val">${esc(String(v))}</div></div>`).join('')}</div>`;
+}
+
+function warnings(ws){
+  if(!ws?.length) return '';
+  return `<div class="section-ttl">Warnings</div><div class="warnings-list">${ws.map(w=>`<div class="warning-item">⚠ ${esc(w)}</div>`).join('')}</div>`;
+}
+
+function wireCard(card){
+  card.querySelector('.result-header').addEventListener('click',()=>card.classList.toggle('open'));
+  const btn=card.querySelector('.json-toggle');
+  const pre=card.querySelector('.json-block');
+  btn?.addEventListener('click',e=>{ e.stopPropagation(); pre.classList.toggle('open'); btn.textContent=pre.classList.contains('open')?'{ } Hide JSON':'{ } JSON'; });
+}
+
+// ── Utils ──────────────────────────────────────────────
+function dstat(n,l){ return `<div class="diag-stat"><div class="n">${n??'—'}</div><div class="l">${l}</div></div>`; }
+function durMs(dur){ if(!dur) return '—'; const p=String(dur).split(':'); return Math.round(p.reduce((a,t,i)=>a+parseFloat(t)*Math.pow(60,2-i),0)*1000); }
+function fmtBytes(n){ if(!n) return '0 B'; const u=['B','KB','MB','GB']; let i=0,v=n; while(v>=1024&&i<u.length-1){v/=1024;i++;} return v.toFixed(i>0?1:0)+' '+u[i]; }
+function esc(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function uid(){ return crypto.randomUUID(); }
+function isZip(n){ return n?.toLowerCase().endsWith('.zip'); }
+function chevronSvg(s=14){ return `<svg class="chevron" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>`; }
+function fileIco(){ return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`; }
+function zipIco(){  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`; }
+
+// ════════════════════════════════════════════════════════
+// DRIVE PICKER + FOLDER BROWSER
+// ════════════════════════════════════════════════════════
+const driveList    = document.getElementById('drive-list');
+const browseBtn    = document.getElementById('browse-btn');
+const folderBrowser= document.getElementById('folder-browser');
+const browserList  = document.getElementById('browser-list');
+const browserPathLbl= document.getElementById('browser-path-lbl');
+const browserCount = document.getElementById('browser-count');
+
+function driveIcon(type) {
+  return { Removable:'💾', Fixed:'💿', Network:'🌐', CDRom:'📀', Ram:'🗄️' }[type] ?? '🖥️';
+}
+
+// Load drives on page open and when switching to dir tab
+async function loadDrives() {
+  try {
+    const res = await fetch('/api/drives');
+    const drives = await res.json();
+    driveList.innerHTML = '';
+    drives.forEach(d => {
+      const chip = document.createElement('button');
+      chip.className = 'drive-chip';
+      chip.title = `${d.type} — ${d.freeGb} GB free of ${d.totalGb} GB`;
+      chip.innerHTML = `<span class="drive-icon">${driveIcon(d.type)}</span>${esc(d.displayName)}`;
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.drive-chip').forEach(c=>c.classList.remove('selected'));
+        chip.classList.add('selected');
+        dirInput.value = d.name;
+        browseTo(d.name);
+      });
+      driveList.appendChild(chip);
+    });
+    if (!drives.length)
+      driveList.innerHTML = '<span style="color:var(--muted);font-size:.8rem">No drives found</span>';
+  } catch(e) {
+    driveList.innerHTML = '<span style="color:var(--muted);font-size:.8rem">Could not load drives</span>';
+  }
+}
+
+loadDrives();
+document.querySelector('[data-tab="dir"]').addEventListener('click', loadDrives);
+
+// Browse button toggles the folder browser
+browseBtn.addEventListener('click', ()=>{
+  const p = dirInput.value.trim();
+  if(folderBrowser.style.display==='none'||folderBrowser.style.display===''){
+    folderBrowser.style.display='block';
+    browseTo(p || null);
+  } else {
+    folderBrowser.style.display='none';
+  }
+});
+
+// Also browse when user types a valid-looking path
+dirInput.addEventListener('change', ()=>{
+  const p=dirInput.value.trim();
+  if(p && folderBrowser.style.display!=='none') browseTo(p);
+});
+
+async function browseTo(path) {
+  browserList.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:.8rem">Loading…</div>';
+  browserCount.textContent = '';
+  try {
+    const url = '/api/browse' + (path ? '?path='+encodeURIComponent(path) : '');
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(()=>({error:'Access denied or not found'}));
+      browserList.innerHTML = `<div style="padding:10px;color:var(--danger);font-size:.8rem">⚠ ${esc(err.error||'Error')}</div>`;
+      return;
+    }
+    const data = await res.json();
+    renderBrowser(data);
+  } catch(e) {
+    browserList.innerHTML = `<div style="padding:10px;color:var(--danger);font-size:.8rem">⚠ ${esc(e.message)}</div>`;
+  }
+}
+
+function renderBrowser(data) {
+  browserPathLbl.textContent = data.path;
+  browserList.innerHTML = '';
+
+  // Up one level
+  const parent = getParentPath(data.path);
+  if (parent) {
+    const up = document.createElement('div');
+    up.className = 'browser-row up';
+    up.innerHTML = `<span>📁</span><span class="br-name">.. (up one level)</span>`;
+    up.addEventListener('click', ()=> browseTo(parent));
+    browserList.appendChild(up);
+  }
+
+  // Subdirectories
+  data.subdirectories.forEach(dir => {
+    const row = document.createElement('div');
+    row.className = 'browser-row';
+    row.innerHTML = `<span>📁</span><span class="br-name">${esc(dir.name)}</span>`;
+    row.addEventListener('click', ()=>{
+      dirInput.value = dir.fullPath;
+      browseTo(dir.fullPath);
+    });
+    browserList.appendChild(row);
+  });
+
+  if (!data.subdirectories.length && !parent) {
+    browserList.innerHTML += '<div style="padding:10px;color:var(--muted);font-size:.8rem">No subdirectories</div>';
+  }
+
+  // "Select this folder" button
+  const selectBtn = document.createElement('button');
+  selectBtn.className = 'select-here-btn';
+  selectBtn.textContent = `✓ Scan this folder (${data.fileCount} supported files)`;
+  selectBtn.addEventListener('click', ()=>{
+    dirInput.value = data.path;
+    folderBrowser.style.display = 'none';
+  });
+  browserList.appendChild(selectBtn);
+
+  browserCount.textContent = `${data.subdirectories.length} subdirectory/ies · ${data.fileCount} parseable files here`;
+}
+
+function getParentPath(p) {
+  if (!p) return null;
+  // Handle both / and \ separators
+  const norm = p.replace(/\\/g,'/').replace(/\/$/,'');
+  const parts = norm.split('/');
+  if (parts.length <= 1) return null;
+  // Don't go above drive root (e.g. "C:/")
+  if (parts.length === 2 && parts[1] === '') return null;
+  const parent = parts.slice(0,-1).join('/');
+  return parent || null;
+}
+</script>
+</body>
+</html>

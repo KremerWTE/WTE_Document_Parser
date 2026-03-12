@@ -1,0 +1,25 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.swp
+
+## Logs & temp
+logs/
+*.log
+*.jsonl
+input/
+output/
+
+## Packages
+packages/
+
+## OS
+Thumbs.db
+.DS_Store
+
+## Secrets / local settings
+appsettings.Development.json
+secrets.json
